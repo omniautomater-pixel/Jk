@@ -1,0 +1,87 @@
+name: Build Random Drop Boss Mod
+
+# Bas repo me apna source .zip daal do (root me ya kahin bhi) aur push kar do —
+# ye workflow khud zip dhundega, extract karega, aur mod ko compile karke
+# .jar Actions > Artifacts me daal dega. Koi manual step nahi.
+
+on:
+  push:
+    paths:
+      - "**/*.zip"
+      - ".github/workflows/build.yml"
+  workflow_dispatch:
+    inputs:
+      zip_path:
+        description: "Repo me source zip ka path (khaali chhodo to khud dhoond lega)"
+        required: false
+        default: ""
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Locate source zip
+        id: findzip
+        shell: bash
+        run: |
+          ZIP_PATH="${{ github.event.inputs.zip_path }}"
+          if [ -z "$ZIP_PATH" ]; then
+            # sabse pehla .zip file dhoondo (workflow folder ke bahar)
+            ZIP_PATH=$(find . -maxdepth 3 -iname "*.zip" -not -path "./.git/*" | sort | head -n1)
+          fi
+          if [ -z "$ZIP_PATH" ]; then
+            echo "::error::Koi .zip file repo me nahi mili. Source zip commit/push karo."
+            exit 1
+          fi
+          echo "Using zip: $ZIP_PATH"
+          echo "zip_path=$ZIP_PATH" >> "$GITHUB_OUTPUT"
+
+      - name: Extract mod source
+        shell: bash
+        run: |
+          rm -rf mod-src
+          mkdir -p mod-src
+          unzip -oq "${{ steps.findzip.outputs.zip_path }}" -d mod-src
+          echo "Extracted contents:"
+          find mod-src -maxdepth 2
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "25"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.6.0"
+          build-root-directory: mod-src
+
+      - name: Build mod (Fabric Loom)
+        working-directory: mod-src
+        run: gradle build --no-daemon --stacktrace
+
+      - name: Find built jar
+        id: findjar
+        shell: bash
+        working-directory: mod-src
+        run: |
+          # sources/dev jar ko chhod kar asli mod jar chuno
+          JAR=$(find build/libs -maxdepth 1 -iname "*.jar" ! -iname "*-sources.jar" ! -iname "*-dev.jar" | sort | head -n1)
+          if [ -z "$JAR" ]; then
+            echo "::error::build/libs me koi jar nahi mila."
+            exit 1
+          fi
+          echo "Built jar: $JAR"
+          echo "jar_path=mod-src/$JAR" >> "$GITHUB_OUTPUT"
+
+      - name: Upload built mod jar
+        uses: actions/upload-artifact@v4
+        with:
+          name: random-drop-boss-mod
+          path: ${{ steps.findjar.outputs.jar_path }}
+          if-no-files-found: error
